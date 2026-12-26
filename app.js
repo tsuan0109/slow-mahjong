@@ -900,6 +900,11 @@ function claimed(who, m) {
   const n = $('claim'); n.innerHTML = `<b>${WHO[who]}${m.k === 'ankan' ? '暗槓' : KN[m.k]}</b><span>${laid(m).map(t => T(m.k === 'ankan' ? 'b' : t)).join('')}</span>`;
   n.className = ''; void n.offsetWidth; n.className = m.tiles.length > 3 ? 'go four' : 'go'; clearTimeout(claimT); claimT = setTimeout(() => { n.className = ''; }, 2200);
 }
+// 補花：跳出是誰、補了哪幾張花
+function flowered(who, f, more) {
+  const n = $('claim'); n.innerHTML = `<i>${TABLE.avatar(who)}</i><b>${WHO[who]}${more ? '又補到花' : '補花'}</b><span>${f.map(t => T(t)).join('')}</span>`;
+  n.className = ''; void n.offsetWidth; n.className = 'go fl' + (f.length > 4 ? ' lots' : ''); clearTimeout(claimT); claimT = setTimeout(() => { n.className = ''; }, 2400);
+}
 // 實戰時講牌友的好笑台詞（talk.js）；from 是打出那張牌的人，t 是槓的牌
 function cry(who, big, k, from, t) {
   const got = who > 0 && ['chi', 'pon', 'kong'].includes(k) && G.s[who].melds.filter(m => k === 'kong' ? m.tiles.length > 3 && m.t === t : m.k === k).pop();
@@ -912,12 +917,22 @@ function say(m) { G.msg = m; draw(); }
 // 花牌一拿到就擺到門前，不留在手牌裡；回傳擺了幾張
 function lay(i) {
   const p = G.s[i], f = p.hand.filter(isFlower);
-  if (f.length) { p.hand = p.hand.filter(t => !isFlower(t)); p.flowers.push(...f); p.flowers.sort(byNo); if (i === 0) G.newF = f; }
+  if (f.length) { p.hand = p.hand.filter(t => !isFlower(t)); p.flowers.push(...f); (p.got = p.got || []).push(...f); p.flowers.sort(byNo); if (i === 0) G.newF = f; }
   return f.length;
 }
 async function fixFlowers(i) {
   const p = G.s[i], man = i === 0 && cfg().man;
   let owe = lay(i) + (p.owe || 0), again = ''; p.owe = 0;
+  if (i || !man) { // 別家（和自動補花時的自己）：一次補完，跳出來讓人看清楚是誰、是哪幾張
+    let f = p.flowers.slice().sort((a, b) => p.got.indexOf(a) - p.got.indexOf(b)).slice(-owe), more = false;
+    while (owe > 0) {
+      flowered(i, f.sort(byNo), more); cry(i, '', '補花'); say(`${WHO[i]}${more ? '又補到花' : '補花'}`);
+      let full = true; f = []; for (; owe > 0; owe--) { if (G.wall.length <= 16) { full = false; break; } const t = takeTail(); p.hand.push(t); if (isFlower(t)) f.push(t); else if (i === 0) G.drawn = t; }
+      lay(i); if (i === 0 && f.length) G.drawn = -1; owe = full ? f.length : 0; more = true; draw(); await sleep(1800); if (!full) return false;
+    }
+    if (i === 0 && G.drawn >= 0) say(`補到${name(G.drawn)}`);
+    return true;
+  }
   while (owe-- > 0) {
     if (G.wall.length <= 16) return false; // 只剩 16 張，不能再補，流局
     if (man) { G.msg = again || `前面有${'零一兩三四五六七八'[owe + 1]}張花，請補牌`; await ask({ kind: 'tail', def: 1 }); }
@@ -945,7 +960,7 @@ async function loop() {
   const t17 = takeHead(); G.s[dl].hand.push(t17); G.s[dl].owe += lay(dl); if (!dl && !isFlower(t17)) G.drawn = t17;
   SOUND.play('draw');
   if (!dl) say(isFlower(t17) ? '摸到花' : `摸到${name(t17)}`); else draw(); await sleep(500);
-  for (let j = 0; j < 4; j++) await fixFlowers((dl + j) % 4);
+  for (let j = 0; j < 4; j++) { G.cur = (dl + j) % 4; if (G.cur) G.drawn = -1; await fixFlowers(G.cur); } // 輪到誰補花，誰的頭像就亮起來
   G.cur = dl; if (dl) G.drawn = -1;
   }
   for (; ;) {
