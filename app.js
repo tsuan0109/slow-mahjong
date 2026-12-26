@@ -1329,7 +1329,7 @@ function shut() { const s = $('sheet'); s.close ? s.close() : s.removeAttribute(
 function settings() {
   const row = (t, k, o) => `<h3>${t}</h3><div class="opts">${o.map(([v, n]) => `<button style="font-size:18px" data-s="${k}" data-v='${JSON.stringify(v)}' aria-pressed="${S.set[k] === v}">${n}</button>`).join('')}</div>`;
   const y = $('sheet').scrollTop;
-  sheet(`<h2>設定</h2>${row('敲牌聲、骰子聲', 'sfx', [[true, '開'], [false, '關']])}${row('人聲（報牌名、吃碰槓胡、放槍）', 'call', [[true, '開'], [false, '關']])}${SOUND.hasVoice ? '' : '<p>這個瀏覽器不能喊牌，換用 Safari 或 Chrome 開啟就可以。</p>'}${row('提示按鈕（按了才顯示）', 'hint', [['auto', '自動'], ['on', '都有'], ['off', '不要']])}${row('聽牌提醒', 'tenpai', [['auto', '自動'], ['on', '一直開'], ['off', '關']])}${row('指出明顯錯誤', 'err', [['auto', '馬上說'], ['end', '打完再說'], ['off', '不要']])}${row('打牌方式', 'fast', [[false, '點兩下'], [true, '點一下']])}${row('底和台', 'bt', BT.map((b, i) => [i, b.join('／')]))}
+  sheet(`<h2>設定</h2>${row('敲牌聲、骰子聲', 'sfx', [[true, '開'], [false, '關']])}${row('人聲（報牌名、吃碰槓胡、放槍）', 'call', [[true, '開'], [false, '關']])}${SOUND.hasVoice ? '' : '<p>這個瀏覽器不能喊牌，換用 Safari 或 Chrome 開啟就可以。</p>'}<button data-x="hear" style="width:100%;margin-top:12px">試聽：按這裡，應該聽到「聽得到嗎」</button><p id="heard" aria-live="polite"></p>${row('提示按鈕（按了才顯示）', 'hint', [['auto', '自動'], ['on', '都有'], ['off', '不要']])}${row('聽牌提醒', 'tenpai', [['auto', '自動'], ['on', '一直開'], ['off', '關']])}${row('指出明顯錯誤', 'err', [['auto', '馬上說'], ['end', '打完再說'], ['off', '不要']])}${row('打牌方式', 'fast', [[false, '點兩下'], [true, '點一下']])}${row('底和台', 'bt', BT.map((b, i) => [i, b.join('／')]))}
   <button data-x="reset" style="width:100%;margin-bottom:10px">分數歸零，重打一局</button><button class="go" data-x="close">完成</button>`); $('sheet').scrollTop = y;
 }
 $('sheet').addEventListener('cancel', e => { if (!G || G.over) e.preventDefault(); });
@@ -1388,6 +1388,7 @@ document.addEventListener('click', e => {
   else if (D.x) {
     if (D.x === 'close') { shut(); draw(); }
     if (D.x === 'next') { shut(); if (prac >= 0) prac = pracLv(); hand(); }
+    if (D.x === 'hear') { $('heard').textContent = '播放中……'; SOUND.test(r => { const n = $('heard'); if (n) n.innerHTML = `${r.voice ? '手機說它有講話。如果你沒聽到，請把音量調大，並關掉靜音模式。' : '手機的人聲沒有反應。請把網頁整個關掉再打開。'}<br><small>${r.info}</small>`; }); }
     if (D.x === 'reset') { S[prac < 0 ? 'm' : 'pm'] = fresh0(); save(); shut(); G && G.guide ? draw() : hand(); }
   }
 });

@@ -35,55 +35,50 @@ const SOUND = (() => {
     for (const l of [tw, cn]) for (const n of alt) { const v = l.find(v => new RegExp(n, 'i').test(v.name)); if (v) return [v, true]; }
     return [tw[0] || cn[0] || vs.find(v => /^zh/i.test(v.lang)), false];
   }
-  /* 自己排隊，一次只交一句給手機。手機的人聲有時會卡住（切換 App、鎖螢幕、來電之後特別容易），
-     不說「講完了」，後面的句子就全部悶住，所以每一句都有看門的：太久沒開口或太久沒講完，就重設再講。 */
-  let line = [], cur = null, till = 0, bad = new Set(), stale = false;
-  const need = t => 500 + t.length * 260; // 估計這一句要講多久
-  const busy = () => !!(opt.voice && synth && (cur || line.length) && Date.now() < till);
-  function speak(q) {
-    const u = new SpeechSynthesisUtterance(q.text), vs = synth.getVoices(), who = q.who; u.lang = 'zh-TW'; u.pitch = PITCH[who]; u.rate = 1;
-    const v = vs.find(v => /zh[-_]TW/i.test(v.lang)) || vs.find(v => /^(zh|cmn)/i.test(v.lang)); if (v) u.voice = v;
-    if (q.act) { const [c, own] = q.plain ? [v, false] : cast(vs.filter(x => !bad.has(x.name)), who); if (c) { u.voice = c; u.lang = c.lang; } u.pitch = CAST[who][own ? 1 : 2]; u.rate = CAST[who][3]; q.voice = own ? c.name : ''; }
-    q.t0 = Date.now(); q.on = q.end = false; q.u = u; // 留著 u，免得講到一半被清掉
-    u.onstart = () => { if (q.u === u) q.on = true; }; u.onend = u.onerror = () => { if (q.u === u) q.end = true; };
-    synth.speak(u);
-  }
-  function reset() { try { synth.cancel(); synth.resume(); } catch (e) { } }
-  function next() { cur = line.shift() || null; if (cur) { till = Date.now() + need(cur.text) + line.reduce((a, q) => a + need(q.text), 0) + 1500; try { speak(cur); } catch (e) { cur = null; } } }
-  function again() { // 這一句沒講出來：重設，換一般的聲音再講一次；已經試過或太舊就算了
-    const q = cur; reset(); if (q.voice && !q.on) bad.add(q.voice);
-    if (q.tries || Date.now() - q.at > 6000) { cur = null; return; }
-    q.tries = 1; q.plain = true; q.t0 = Date.now(); q.u = null; q.end = false; setTimeout(() => { if (cur === q) speak(q); }, 120);
-  }
+  // 看門的：平常不插手；手機的人聲卡住（一直沒有新的開始或結束）才重設，再補講最新那一句
+  let moved = 0, last = null; const bad = new Set(), log = { start: 0, end: 0, err: '', fix: 0 };
   function watch() {
-    if (!synth || document.hidden) return; if (!cur) return next();
-    if (!cur.u) return; const age = Date.now() - cur.t0; if (synth.speaking && !synth.pending) cur.on = true;
-    if (cur.end || (age > 700 && !synth.speaking && !synth.pending)) { if (!cur.on || (age < 120 && cur.text.length > 1)) return again(); cur = null; return next(); }
-    if (synth.paused && age > 300) { try { synth.resume(); } catch (e) { } }
-    if (!cur.on && age > 1800) return again();                       // 一直沒開口
-    if (age > need(cur.text) * 2 + 2500) { reset(); cur = null; }    // 開口了卻講不完，放掉
+    if (!synth || document.hidden || !(synth.speaking || synth.pending)) return;
+    const idle = Date.now() - moved; if (idle < (synth.pending && !synth.speaking ? 2500 : 8000)) return;
+    log.fix++; moved = Date.now(); try { synth.cancel(); synth.resume(); } catch (e) { }
+    const q = last; last = null; if (q && Date.now() - q.at < 9000) setTimeout(() => call(...q.a), 300);
   }
-  if (synth) setInterval(watch, 100);
-  // 前面積了兩句以上，就放掉還沒講的舊句子
+  if (synth) setInterval(watch, 500);
+  let till = 0; // 估計講到什麼時候，避免瀏覽器卡住時一直等
+  const busy = () => !!(opt.voice && synth && (synth.speaking || synth.pending) && Date.now() < till);
+  // 語速固定。前一句還在講就排隊，只有積了兩句以上才放掉舊的
+  const keep = []; // 留著還沒講的，免得被手機清掉
   function call(text, who = 0, act = false) { // act：用實戰的角色聲音
     if (!opt.voice || !synth || !text) return;
-    if (line.length > (act ? 1 : 0)) line = line.slice(-1);
-    line.push({ text, who, act, at: Date.now() });
-    if (!cur) next(); else till = cur.t0 + need(cur.text) + line.reduce((a, q) => a + need(q.text), 0) + 1500;
+    try {
+      const cut = synth.pending && till - Date.now() > (act ? 7000 : 0); if (cut) synth.cancel(); till = Math.max(Date.now(), cut ? 0 : till) + 500 + text.length * 260;
+      const u = new SpeechSynthesisUtterance(text); u.lang = 'zh-TW'; u.pitch = PITCH[who]; u.rate = 1;
+      const vs = synth.getVoices(), v = vs.find(v => /zh[-_]TW/i.test(v.lang)) || vs.find(v => /^(zh|cmn)/i.test(v.lang)); if (v) u.voice = v;
+      if (act) { const [c, own] = cast(vs.filter(v => !bad.has(v.name)), who); if (c) { u.voice = c; u.lang = c.lang; } u.pitch = CAST[who][own ? 1 : 2]; u.rate = CAST[who][3]; }
+      if (!synth.speaking && !synth.pending) moved = Date.now();
+      const at = Date.now(), free = !synth.speaking && !synth.pending; let t0 = 0; u.onstart = () => { log.start++; t0 = moved = Date.now(); }; u.onend = () => { log.end++; moved = Date.now(); if (last && last.u === u) last = null; if (act && u.voice && text.length > 1 && (t0 ? moved - t0 < 80 : free && moved - at < 80)) bad.add(u.voice.name); }; // 一眨眼就講完＝那個聲音其實沒有出聲，下次換別的
+      u.onerror = e => { log.err = e.error || '?'; moved = Date.now(); };
+      last = { u, at: Date.now(), a: [text, who, act] }; keep.push(u); if (keep.length > 6) keep.shift(); cut ? setTimeout(() => synth.speak(u), 60) : synth.speak(u);
+    } catch (e) { }
   }
-  // 手機要先點過畫面才准出聲；離開再回來也要重來一次
+  let back = false; document.addEventListener('visibilitychange', () => { if (!document.hidden) { back = true; moved = Date.now(); } });
+  // 手機要先點過畫面才准出聲
   function unlock() {
     try {
-      if (stale) { stale = false; warm = false; if (ac) { try { ac.close(); } catch (e) { } ac = null; } }
       if (!ac) { const A = window.AudioContext || window.webkitAudioContext; if (A) { ac = new A(); out = bus(ac); } }
       if (ac && ac.state !== 'running') ac.resume();
       if (synth && synth.paused) synth.resume();
-      if (!warm && synth) { warm = true; if (!cur) { const u = new SpeechSynthesisUtterance('。'); u.volume = 0; u.lang = 'zh-TW'; synth.speak(u); } }
+      if (back && ac) { back = false; const c = ac, t = c.currentTime; setTimeout(() => { if (ac === c && c.currentTime === t) { ac = null; } }, 600); } // 回來後音效時鐘不走了，下次點就換一個新的
+      if (!warm && synth) { warm = true; const u = new SpeechSynthesisUtterance('。'); u.volume = 0; u.lang = 'zh-TW'; synth.speak(u); }
     } catch (e) { }
   }
-  const back = () => { if (document.hidden) { stale = true; return; } if (!synth || !stale) return; line = []; cur = null; reset(); };
-  document.addEventListener('visibilitychange', back); window.addEventListener('pageshow', e => { if (e.persisted) { stale = true; back(); } });
   document.addEventListener('click', unlock, true);
-  const hush = () => { line = []; cur = null; try { if (synth) synth.cancel(); } catch (e) { } };
-  return { cast, play, call, busy, hush, opt, FX, bus, hasVoice: !!synth };
+  // 試聽：在點下去的當下出聲，三秒後回報手機有沒有反應
+  function test(done) {
+    const a = log.start, f = log.end; log.err = ''; if (synth && (synth.speaking || synth.pending)) hush(); play('toss');
+    const v = opt.voice; opt.voice = true; call('聽得到嗎？', 0); opt.voice = v;
+    setTimeout(() => done({ voice: log.start > a || log.end > f, sfx: !!ac && ac.state === 'running', info: `聲音${synth ? synth.getVoices().filter(v => /zh|cmn/i.test(v.lang)).length : '無'}個 開始${log.start} 結束${log.end} 重設${log.fix} 音效${ac ? ac.state : '無'}${log.err ? ' 錯誤' + log.err : ''}${synth ? ` ${+synth.speaking}${+synth.pending}${+synth.paused}` : ''}` }), 3000);
+  }
+  const hush = () => { try { if (synth) synth.cancel(); } catch (e) { } };
+  return { cast, play, call, busy, hush, test, opt, FX, bus, hasVoice: !!synth };
 })();
